@@ -67,6 +67,7 @@ local PickupLogger = {
 	removes = 0,
 	uniqueIds = 0,
 	pickableNames = {},
+	drop = { enabled = false, learning = false, learned = nil, reported = false, elapsed = 0, interval = 0.5 },
 	infinite = { enabled = false, all = false, selected = { rifle = true }, tracked = {}, folder = nil },
 }
 
@@ -633,6 +634,107 @@ local function createInfinitePage(page)
 	end)
 end
 
+local function createDropPage(page)
+	local drop = PickupLogger.drop
+
+	local title = createLabel(page, "Auto Drop", UDim2.new(1, -28, 0, 22), UDim2.new(0, 14, 0, 10), 16)
+	title.Font = Enum.Font.GothamBold
+
+	local description = createLabel(
+		page,
+		"Press Learn Drop, then drop an item normally. The captured remote call is replayed on a timer.",
+		UDim2.new(1, -28, 0, 32),
+		UDim2.new(0, 14, 0, 34),
+		12
+	)
+	description.TextColor3 = KIND_COLORS.info
+	description.TextWrapped = true
+	description.TextYAlignment = Enum.TextYAlignment.Top
+
+	local learnedLabel = createLabel(page, "Learned: none", UDim2.new(1, -28, 0, 40), UDim2.new(0, 14, 0, 112), 12)
+	learnedLabel.TextColor3 = KIND_COLORS.info
+	learnedLabel.TextWrapped = true
+	learnedLabel.TextYAlignment = Enum.TextYAlignment.Top
+	gui.dropLearned = learnedLabel
+
+	createButton(page, "Learn Drop", UDim2.new(0, 14, 0, 76), function()
+		drop.learned = nil
+		drop.reported = false
+		drop.learning = true
+		learnedLabel.Text = "Waiting... drop an item now (8s)."
+
+		task.delay(8, function()
+			if drop.learning then
+				drop.learning = false
+				learnedLabel.Text = "Nothing captured."
+			end
+		end)
+	end, UDim2.fromOffset(100, 26))
+
+	local intervalBox = Instance.new("TextBox")
+	intervalBox.Size = UDim2.fromOffset(70, 26)
+	intervalBox.Position = UDim2.new(0, 124, 0, 76)
+	intervalBox.BackgroundColor3 = PANEL
+	intervalBox.BorderSizePixel = 0
+	intervalBox.Text = tostring(drop.interval)
+	intervalBox.TextColor3 = Color3.new(1, 1, 1)
+	intervalBox.TextSize = 12
+	intervalBox.Font = Enum.Font.GothamBold
+	intervalBox.ClearTextOnFocus = false
+	intervalBox.Parent = page
+
+	local intervalCorner = Instance.new("UICorner")
+	intervalCorner.CornerRadius = UDim.new(0, 6)
+	intervalCorner.Parent = intervalBox
+
+	createLabel(page, "seconds between drops", UDim2.fromOffset(160, 26), UDim2.new(0, 202, 0, 76), 12).TextColor3 =
+		KIND_COLORS.info
+
+	intervalBox.FocusLost:Connect(function()
+		local value = tonumber(intervalBox.Text)
+		if value then
+			drop.interval = math.max(0.05, value)
+		end
+
+		intervalBox.Text = tostring(drop.interval)
+	end)
+
+	local card = createFrame(page, UDim2.new(1, -28, 0, 46), UDim2.new(0, 14, 0, 160), PANEL)
+	createLabel(card, "  Enable Auto Drop", UDim2.new(1, -70, 1, 0), UDim2.new(0, 0, 0, 0), 14).Font =
+		Enum.Font.GothamBold
+
+	local switch = createFrame(card, UDim2.fromOffset(44, 22), UDim2.new(1, -56, 0.5, -11), Color3.fromRGB(60, 60, 75))
+	switch.ClipsDescendants = true
+	local knob = createFrame(switch, UDim2.fromOffset(18, 18), UDim2.new(0, 2, 0, 2), Color3.new(1, 1, 1))
+
+	local function setSwitch(enabled)
+		tweenService:Create(switch, TweenInfo.new(0.15), {
+			BackgroundColor3 = enabled and ACCENT or Color3.fromRGB(60, 60, 75),
+		}):Play()
+		tweenService:Create(knob, TweenInfo.new(0.15), {
+			Position = enabled and UDim2.new(0, 24, 0, 2) or UDim2.new(0, 2, 0, 2),
+		}):Play()
+	end
+
+	local hitbox = Instance.new("TextButton")
+	hitbox.Size = UDim2.new(1, 0, 1, 0)
+	hitbox.BackgroundTransparency = 1
+	hitbox.Text = ""
+	hitbox.Parent = card
+
+	hitbox.MouseButton1Click:Connect(function()
+		if not drop.enabled and not drop.learned then
+			learnedLabel.Text = "Learn a drop first."
+			return
+		end
+
+		drop.enabled = not drop.enabled
+		drop.elapsed = 0
+		setSwitch(drop.enabled)
+		log("info", "Auto drop " .. (drop.enabled and "enabled." or "disabled."))
+	end)
+end
+
 local function createGui()
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "PickupLoggerGui"
@@ -680,9 +782,17 @@ local function createGui()
 	infinitePage.Visible = false
 	infinitePage.Parent = main
 
+	local dropPage = Instance.new("Frame")
+	dropPage.BackgroundTransparency = 1
+	dropPage.Size = UDim2.new(1, 0, 1, -34)
+	dropPage.Position = UDim2.new(0, 0, 0, 34)
+	dropPage.Visible = false
+	dropPage.Parent = main
+
 	local function showPage(page)
 		logPage.Visible = page == logPage
 		infinitePage.Visible = page == infinitePage
+		dropPage.Visible = page == dropPage
 	end
 
 	createButton(titleBar, "Logger", UDim2.new(0, 96, 0, 4), function()
@@ -693,7 +803,12 @@ local function createGui()
 		showPage(infinitePage)
 	end, UDim2.fromOffset(80, 26))
 
+	createButton(titleBar, "Drop", UDim2.new(0, 268, 0, 4), function()
+		showPage(dropPage)
+	end, UDim2.fromOffset(80, 26))
+
 	createInfinitePage(infinitePage)
+	createDropPage(dropPage)
 
 	local stats = createLabel(logPage, "", UDim2.new(1, -20, 0, 20), UDim2.new(0, 10, 0, 6), 12)
 	stats.TextColor3 = KIND_COLORS.info
@@ -841,6 +956,17 @@ local function processQueue()
 		PickupLogger.dirty[entityId] = nil
 	end
 
+	local drop = PickupLogger.drop
+	if drop.learned and not drop.reported then
+		drop.reported = true
+		local argsText = serialize({ table.unpack(drop.learned.args, 1, drop.learned.args.n) })
+		log("info", string.format("Learned drop: %s args=%s", drop.learned.remote.Name, argsText))
+
+		if gui.dropLearned then
+			gui.dropLearned.Text = "Learned: " .. drop.learned.remote.Name .. " " .. argsText
+		end
+	end
+
 	refreshStats()
 
 	if gui.infiniteStatus and PickupLogger.infinite.enabled then
@@ -861,8 +987,15 @@ local function installHook()
 		"__namecall",
 		newcclosure(function(self, ...)
 			local logger = shared.PickupLogger
-			if logger and logger.active and self == logger.remote and getnamecallmethod() == "FireServer" then
-				table.insert(logger.queue, table.pack(...))
+			if logger and logger.active then
+				if self == logger.remote and getnamecallmethod() == "FireServer" then
+					table.insert(logger.queue, table.pack(...))
+				elseif logger.drop and logger.drop.learning and getnamecallmethod() == "FireServer" then
+					if typeof(self) == "Instance" and self.Parent == logger.networkFolder then
+						logger.drop.learned = { remote = self, args = table.pack(...) }
+						logger.drop.learning = false
+					end
+				end
 			end
 
 			return oldNamecall(self, ...)
@@ -892,6 +1025,7 @@ function PickupLogger.init()
 	log("info", serializer and "Data2Code loaded." or ("Data2Code unavailable: " .. tostring(serializerError)))
 
 	PickupLogger.remote = findPath(replicatedStorage, PICKUP_PATH)
+	PickupLogger.networkFolder = findPath(replicatedStorage, { "Shared", "Universe", "Network", "RemoteEvent" })
 	if not PickupLogger.remote then
 		log("info", "Pickup remote not found.")
 	end
@@ -914,6 +1048,28 @@ function PickupLogger.init()
 
 	table.insert(PickupLogger.connections, runService.Heartbeat:Connect(processQueue))
 	table.insert(PickupLogger.connections, runService.RenderStepped:Connect(onInfiniteStep))
+
+	table.insert(
+		PickupLogger.connections,
+		runService.Heartbeat:Connect(function(deltaTime)
+			local drop = PickupLogger.drop
+			if not drop.enabled or not drop.learned then
+				return
+			end
+
+			drop.elapsed += deltaTime
+			if drop.elapsed < drop.interval then
+				return
+			end
+
+			drop.elapsed = 0
+			local learned = drop.learned
+
+			pcall(function()
+				learned.remote:FireServer(table.unpack(learned.args, 1, learned.args.n))
+			end)
+		end)
+	)
 
 	table.insert(
 		PickupLogger.connections,
